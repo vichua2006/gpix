@@ -2,44 +2,29 @@ const { BrowserWindow, screen } = require('electron');
 const path = require('path');
 
 let toastWindow = null;
-let autoCloseTimeout = null;
 
 const TOAST_WIDTH = 340;
 const TOAST_HEIGHT = 100;
-const TOAST_DURATION = 2500; // milliseconds
-const FADE_OUT_DURATION = 200; // milliseconds
+const TOAST_DURATION = 2500;
+const FADE_OUT_DURATION = 200;
 
-/**
- * Shows a toast notification
- * @param {string} message - The message to display
- * @param {string} type - 'success' or 'error'
- */
 function showToast(message, type = 'success') {
-  // Close existing toast if present
-  if (toastWindow) {
-    clearTimeout(autoCloseTimeout);
-    toastWindow.destroy();
-    toastWindow = null;
-  }
+  closeToast();
 
-  const primaryDisplay = screen.getPrimaryDisplay();
-  const { width: screenWidth, height: screenHeight } = primaryDisplay.workAreaSize;
-
-  // Position at bottom-center of screen
-  const x = Math.round((screenWidth - TOAST_WIDTH) / 2);
-  const y = screenHeight - TOAST_HEIGHT - 40; // 40px from bottom
-
-  toastWindow = new BrowserWindow({
+  const workArea = screen.getPrimaryDisplay().workArea;
+  const isMac = process.platform === 'darwin';
+  const window = new BrowserWindow({
     width: TOAST_WIDTH,
     height: TOAST_HEIGHT,
-    x: x,
-    y: y,
+    x: workArea.x + Math.round((workArea.width - TOAST_WIDTH) / 2),
+    y: workArea.y + workArea.height - TOAST_HEIGHT - 40,
     frame: false,
     transparent: true,
     backgroundColor: '#00000000',
-    // CSS draws the toast's rounded corners and shadow, not the native window.
     hasShadow: false,
-    roundedCorners: process.platform !== 'darwin',
+    roundedCorners: !isMac,
+    type: isMac ? 'panel' : undefined,
+    fullscreenable: false,
     alwaysOnTop: true,
     skipTaskbar: true,
     focusable: false,
@@ -53,45 +38,46 @@ function showToast(message, type = 'success') {
     }
   });
 
-  // Load the toast HTML
-  toastWindow.loadFile(path.join(__dirname, '../renderer/toast.html'));
+  toastWindow = window;
+  let hideTimeout;
+  let destroyTimeout;
 
-  // Send toast data once loaded and show window
-  toastWindow.webContents.once('did-finish-load', () => {
-    toastWindow.webContents.send('toast-data', { message, type });
-    toastWindow.showInactive(); // Show without stealing focus
+  window.setIgnoreMouseEvents(true);
+  if (isMac) {
+    window.setVisibleOnAllWorkspaces(true, {
+      visibleOnFullScreen: true,
+      skipTransformProcessType: true
+    });
+    window.setAlwaysOnTop(true, 'screen-saver');
+  }
+
+  window.once('closed', () => {
+    clearTimeout(hideTimeout);
+    clearTimeout(destroyTimeout);
+    if (toastWindow === window) toastWindow = null;
   });
 
-  // Handle window close
-  toastWindow.on('closed', () => {
-    toastWindow = null;
-    clearTimeout(autoCloseTimeout);
-  });
+  window.loadFile(path.join(__dirname, '../renderer/toast.html')).then(() => {
+    if (toastWindow !== window || window.isDestroyed()) return;
 
-  // Auto-close after duration (with fade-out animation)
-  autoCloseTimeout = setTimeout(() => {
-    if (toastWindow) {
-      toastWindow.webContents.send('toast-hide');
-      // Wait for fade-out animation to complete before destroying
-      setTimeout(() => {
-        if (toastWindow) {
-          toastWindow.destroy();
-          toastWindow = null;
-        }
+    window.webContents.send('toast-data', { message, type });
+    window.showInactive();
+    hideTimeout = setTimeout(() => {
+      if (window.isDestroyed()) return;
+      window.webContents.send('toast-hide');
+      destroyTimeout = setTimeout(() => {
+        if (!window.isDestroyed()) window.destroy();
       }, FADE_OUT_DURATION);
-    }
-  }, TOAST_DURATION);
+    }, TOAST_DURATION);
+  }).catch(error => {
+    if (window.isDestroyed()) return;
+    console.error('Failed to load toast:', error);
+    window.destroy();
+  });
 }
 
-/**
- * Manually closes the toast if visible
- */
 function closeToast() {
-  if (toastWindow) {
-    clearTimeout(autoCloseTimeout);
-    toastWindow.destroy();
-    toastWindow = null;
-  }
+  if (toastWindow && !toastWindow.isDestroyed()) toastWindow.destroy();
 }
 
 module.exports = { showToast, closeToast };

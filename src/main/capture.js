@@ -46,19 +46,29 @@ async function captureScreen() {
     throw new Error('No screen sources available');
   }
   
-  // Get primary display source
-  const primarySource = sources[0];
+  const displayId = String(primaryDisplay.id);
+  let primarySource = sources.find(source => source.display_id === displayId);
+  if (!primarySource && sources.length === 1 && !sources[0].display_id &&
+      screen.getAllDisplays().length === 1) {
+    // Some platforms omit display IDs. A single display and source are unambiguous.
+    primarySource = sources[0];
+  }
+  if (!primarySource) {
+    throw new Error(`No capture source matches primary display ${displayId}`);
+  }
+
   const image = primarySource.thumbnail;
-  
-  // Get actual image dimensions
-  const actualWidth = image.getSize().width;
-  const actualHeight = image.getSize().height;
-  
+  if (image.isEmpty()) {
+    throw new Error('Primary display capture returned an empty image');
+  }
+
+  const { width: actualWidth, height: actualHeight } = image.getSize(1);
+  const buffer = image.toBitmap({ scaleFactor: 1 });
+  if (actualWidth <= 0 || actualHeight <= 0 || buffer.length !== actualWidth * actualHeight * 4) {
+    throw new Error('Primary display capture returned an invalid bitmap');
+  }
   console.log(`Screenshot received: ${actualWidth}x${actualHeight}`);
-  
-  // Convert to raw buffer (BGRA format on Windows)
-  const buffer = image.toBitmap();
-  
+
   // Convert BGRA to RGBA (swap red and blue channels)
   // Electron's toBitmap() returns BGRA on Windows, but we need RGBA
   for (let i = 0; i < buffer.length; i += 4) {

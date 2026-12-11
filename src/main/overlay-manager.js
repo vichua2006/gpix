@@ -54,7 +54,10 @@ async function createOverlay(screenshotData) {
 
   // Send screenshot data to renderer
   overlayWindow.webContents.send('screenshot-data', {
-    buffer: screenshotData.buffer.buffer, // Get underlying ArrayBuffer
+    buffer: screenshotData.buffer.buffer.slice(
+      screenshotData.buffer.byteOffset,
+      screenshotData.buffer.byteOffset + screenshotData.buffer.byteLength
+    ),
     width: screenshotData.width,
     height: screenshotData.height,
     scaleFactor: screenshotData.scaleFactor,

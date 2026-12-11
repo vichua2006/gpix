@@ -134,18 +134,14 @@ function uploadScreenshotTexture(buffer, width, height) {
  * Returns integer pixel coordinates (rounds to nearest pixel)
  */
 function calculateRect(x1, y1, x2, y2) {
-  const left = Math.min(x1, x2);
-  const top = Math.min(y1, y2);
-  const width = Math.abs(x2 - x1);
-  const height = Math.abs(y2 - y1);
-  
-  // Round to integer pixels for buffer extraction
-  return { 
-    x: Math.round(left), 
-    y: Math.round(top), 
-    width: Math.round(width), 
-    height: Math.round(height) 
-  };
+  const { width, height } = document.getElementById('canvas');
+  const pixel = (coordinate, limit) => Math.min(limit, Math.max(0, Math.round(coordinate)));
+  const left = pixel(Math.min(x1, x2), width);
+  const top = pixel(Math.min(y1, y2), height);
+  const right = pixel(Math.max(x1, x2), width);
+  const bottom = pixel(Math.max(y1, y2), height);
+
+  return { x: left, y: top, width: right - left, height: bottom - top };
 }
 
 /**
@@ -344,8 +340,12 @@ function getCanvasCoordinates(mouseX, mouseY) {
 function setupInputHandlers() {
   const canvas = document.getElementById('canvas');
   
-  // Mouse down - start selection
-  canvas.addEventListener('mousedown', (e) => {
+  let activePointer = null;
+
+  canvas.addEventListener('pointerdown', (e) => {
+    if (activePointer !== null || e.button !== 0) return;
+    canvas.setPointerCapture(e.pointerId);
+    activePointer = e.pointerId;
     const coords = getCanvasCoordinates(e.clientX, e.clientY);
     startX = currentX = coords.x;
     startY = currentY = coords.y;
@@ -353,23 +353,27 @@ function setupInputHandlers() {
     console.log(`Selection started at (${startX}, ${startY})`);
   });
   
-  // Mouse move - update selection
-  canvas.addEventListener('mousemove', (e) => {
-    if (selecting) {
+  canvas.addEventListener('pointermove', (e) => {
+    if (e.pointerId === activePointer) {
       const coords = getCanvasCoordinates(e.clientX, e.clientY);
       currentX = coords.x;
       currentY = coords.y;
     }
   });
   
-  // Mouse up - complete selection
-  canvas.addEventListener('mouseup', (e) => {
-    if (!selecting) return;
-    
+  canvas.addEventListener('lostpointercapture', (e) => {
+    if (e.pointerId !== activePointer) return;
+    activePointer = null;
     selecting = false;
-    
-    // Calculate final rectangle (already in physical coordinates)
-    const physicalRect = calculateRect(startX, startY, currentX, currentY);
+  });
+
+  canvas.addEventListener('pointerup', (e) => {
+    if (e.pointerId !== activePointer) return;
+    activePointer = null;
+    selecting = false;
+
+    const end = getCanvasCoordinates(e.clientX, e.clientY);
+    const physicalRect = calculateRect(startX, startY, end.x, end.y);
     
     // Skip if selection is too small (likely accidental click)
     if (physicalRect.width < 5 || physicalRect.height < 5) {

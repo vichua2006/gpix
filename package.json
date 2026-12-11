@@ -1,11 +1,12 @@
 {
   "name": "gpix",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "Screenshot capture with interactive region selection for equation-to-LaTeX conversion",
   "main": "src/main/main.js",
   "scripts": {
     "start": "electron .",
     "dev": "electron . --dev",
+    "test": "node --test",
     "build": "electron-builder",
     "build:win": "electron-builder --win",
     "build:mac": "electron-builder --mac",
