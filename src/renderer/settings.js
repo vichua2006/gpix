@@ -2,98 +2,69 @@ const { ipcRenderer } = require('electron');
 const React = require('react');
 const ReactDOMClient = require('react-dom/client');
 const ReactDOMLegacy = require('react-dom');
-const { useEffect, useState, useCallback } = React;
+const { DEFAULT_PROVIDER, providers } = require('../providers');
+const { useEffect, useState } = React;
 
 function SettingsApp() {
+  const [configuration, setConfiguration] = useState({ provider: DEFAULT_PROVIDER, source: null });
   const [apiKey, setApiKey] = useState('');
   const [status, setStatus] = useState('');
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [showApiKey, setShowApiKey] = useState(false);
-  const [connectionStatus, setConnectionStatus] = useState(null); // null, 'checking', 'valid', 'invalid'
-  const [connectionError, setConnectionError] = useState('');
-
-  const testApiKey = useCallback(async (keyToTest) => {
-    if (!keyToTest || !keyToTest.trim()) {
-      setConnectionStatus(null);
-      setConnectionError('');
-      return;
-    }
-
-    setConnectionStatus('checking');
-    setConnectionError('');
-
-    try {
-      const result = await ipcRenderer.invoke('settings-test-key', keyToTest);
-      if (result.success) {
-        setConnectionStatus('valid');
-        setConnectionError('');
-      } else {
-        setConnectionStatus('invalid');
-        setConnectionError(result.error || 'Invalid API key');
-      }
-    } catch (error) {
-      setConnectionStatus('invalid');
-      setConnectionError(error.message || 'Connection test failed');
-    }
-  }, []);
+  const { provider, source } = configuration;
+  const { name, model } = providers[provider];
 
   useEffect(() => {
-    let isMounted = true;
-    ipcRenderer.invoke('settings-get-key').then((storedKey) => {
-      if (isMounted) {
-        setApiKey(storedKey || '');
-        // Test API key on startup if one exists
-        if (storedKey) {
-          testApiKey(storedKey);
-        }
-      }
-    }).catch((error) => {
-      if (isMounted) {
-        setStatus(error.message || 'Failed to load API key.');
-      }
-    });
+    ipcRenderer.invoke('settings-get-provider')
+      .then(setConfiguration)
+      .catch(error => setStatus(error.message))
+      .finally(() => setLoading(false));
+  }, []);
 
-    return () => {
-      isMounted = false;
-    };
-  }, [testApiKey]);
-
-  const handleSave = async () => {
-    if (!apiKey.trim()) {
-      setStatus('Please enter a valid API key.');
-      return;
-    }
+  async function runAction(action) {
     setLoading(true);
-    setStatus('Saving...');
+    setStatus('');
     try {
-      await ipcRenderer.invoke('settings-save-key', apiKey.trim());
-      setStatus('API key saved.');
-      // Trigger validation after saving
-      testApiKey(apiKey.trim());
+      await action();
     } catch (error) {
-      setStatus(error.message || 'Failed to save API key.');
+      setStatus(error.message.replace(/^Error invoking remote method '[^']+': Error: /, ''));
     } finally {
       setLoading(false);
     }
-  };
+  }
 
-  const handleClear = async () => {
-    setLoading(true);
-    setStatus('Clearing...');
-    try {
-      await ipcRenderer.invoke('settings-clear-key');
+  const handleProviderChange = event => {
+    const nextProvider = event.target.value;
+    return runAction(async () => {
+      setConfiguration(await ipcRenderer.invoke('settings-set-provider', nextProvider));
       setApiKey('');
-      setStatus('API key removed.');
-    } catch (error) {
-      setStatus(error.message || 'Failed to clear API key.');
-    } finally {
-      setLoading(false);
-    }
+      setShowApiKey(false);
+    });
   };
 
-  const handleQuit = () => {
-    ipcRenderer.send('settings-quit-app');
-  };
+  const handleSave = () => runAction(async () => {
+    const source = await ipcRenderer.invoke('settings-save-key', provider, apiKey);
+    setConfiguration({ provider, source });
+    setApiKey('');
+    setShowApiKey(false);
+    setStatus('API key saved.');
+  });
+
+  const handleClear = () => runAction(async () => {
+    const source = await ipcRenderer.invoke('settings-clear-key', provider);
+    setConfiguration({ provider, source });
+    setApiKey('');
+    setShowApiKey(false);
+    setStatus('Saved API key removed.');
+  });
+
+  const handleTest = () => runAction(async () => {
+    setStatus('Testing connection…');
+    await ipcRenderer.invoke('settings-test-key', provider, apiKey);
+    setStatus(`${name} key can access ${model}.`);
+  });
+
+  const handleQuit = () => ipcRenderer.send('settings-quit-app');
 
   // Eye icon SVGs
   const EyeIcon = React.createElement('svg', {
@@ -124,45 +95,42 @@ function SettingsApp() {
     React.createElement('line', { x1: 1, y1: 1, x2: 23, y2: 23 })
   );
 
-  // Connection status indicator
-  const getConnectionIndicator = () => {
-    if (connectionStatus === 'checking') {
-      return React.createElement('span', { className: 'connection-status checking' }, 'Checking...');
-    } else if (connectionStatus === 'valid') {
-      return React.createElement('span', { className: 'connection-status valid' }, '✓ Valid');
-    } else if (connectionStatus === 'invalid') {
-      return React.createElement('span', { className: 'connection-status invalid', title: connectionError }, '✗ Invalid');
-    }
-    return null;
-  };
-
   return React.createElement(
     'div',
     { className: 'card' },
     React.createElement('h1', { className: 'title' }, 'gpix settings'),
     React.createElement(
-      'p',
-      { className: 'subtitle' },
-      'Store your Gemini API key securely in the system keychain.'
+      'div',
+      { className: 'field' },
+      React.createElement('label', { htmlFor: 'provider' }, 'Transcription provider'),
+      React.createElement(
+        'select',
+        { id: 'provider', value: provider, onChange: handleProviderChange, disabled: loading },
+        Object.entries(providers).map(([id, { name, model }]) =>
+          React.createElement('option', { key: id, value: id }, `${name} · ${model}`)
+        )
+      )
     ),
     React.createElement(
       'div',
       { className: 'field' },
-      React.createElement(
-        'div',
-        { className: 'label-row' },
-        React.createElement('label', { htmlFor: 'apiKey' }, 'Gemini API key'),
-        getConnectionIndicator()
-      ),
+      React.createElement('label', { htmlFor: 'apiKey' }, `${name} API key`),
       React.createElement(
         'div',
         { className: 'input-wrapper' },
         React.createElement('input', {
           id: 'apiKey',
           type: showApiKey ? 'text' : 'password',
-          placeholder: 'Enter your key',
+          placeholder: {
+            keychain: 'Key saved in system keychain',
+            environment: 'Key supplied by environment'
+          }[source] || 'Enter your key',
+          disabled: loading,
           value: apiKey,
-          onChange: (event) => setApiKey(event.target.value),
+          onChange: event => {
+            setApiKey(event.target.value);
+            setStatus('');
+          },
           autoComplete: 'off'
         }),
         React.createElement(
@@ -172,7 +140,7 @@ function SettingsApp() {
             className: 'eye-toggle',
             onClick: () => setShowApiKey(!showApiKey),
             title: showApiKey ? 'Hide API key' : 'Show API key',
-            tabIndex: -1
+            disabled: loading || !apiKey
           },
           showApiKey ? EyeOffIcon : EyeIcon
         )
@@ -199,12 +167,12 @@ function SettingsApp() {
       { className: 'actions' },
       React.createElement(
         'button',
-        { className: 'primary', onClick: handleSave, disabled: loading },
+        { className: 'primary', onClick: handleSave, disabled: loading || !apiKey.trim() },
         'Save key'
       ),
       React.createElement(
         'button',
-        { className: 'success-outline', onClick: () => testApiKey(apiKey), disabled: loading || connectionStatus === 'checking' || !apiKey.trim() },
+        { className: 'success-outline', onClick: handleTest, disabled: loading || (!source && !apiKey.trim()) },
         'Test key'
       ),
       React.createElement(
@@ -214,11 +182,11 @@ function SettingsApp() {
       ),
       React.createElement(
         'button',
-        { className: 'danger-outline', onClick: handleClear, disabled: loading },
+        { className: 'danger-outline', onClick: handleClear, disabled: loading || source !== 'keychain' },
         'Delete key'
       )
     ),
-    React.createElement('div', { className: 'status' }, connectionStatus === 'invalid' && connectionError ? connectionError : status)
+    React.createElement('div', { className: 'status', role: 'status' }, status)
   );
 }
 

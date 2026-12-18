@@ -20,9 +20,11 @@ try {
 }
 
 contextBridge.exposeInMainWorld('settingsAPI', {
-  getApiKey: () => ipcRenderer.invoke('settings-get-key'),
-  saveApiKey: (apiKey) => ipcRenderer.invoke('settings-save-key', apiKey),
-  clearApiKey: () => ipcRenderer.invoke('settings-clear-key'),
+  getProvider: () => ipcRenderer.invoke('settings-get-provider'),
+  setProvider: provider => ipcRenderer.invoke('settings-set-provider', provider),
+  saveApiKey: (provider, apiKey) => ipcRenderer.invoke('settings-save-key', provider, apiKey),
+  clearApiKey: provider => ipcRenderer.invoke('settings-clear-key', provider),
+  testApiKey: (provider, apiKey) => ipcRenderer.invoke('settings-test-key', provider, apiKey),
   quitApp: () => ipcRenderer.send('settings-quit-app')
 });
 

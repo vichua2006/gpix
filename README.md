@@ -11,8 +11,9 @@ G_\theta^\theta = G_\varphi^\varphi &= \frac{1}{2\sqrt{fh}}\frac{d}{dr}\left(\fr
 \end{align}
 > $$
 
-# gpix - Mathpix but Gemini
-why pay 6 dollars a month for Mathpix when you can use a Gemini wrapper? 😋
+# gpix
+
+Convert screenshots of equations to LaTeX with your Gemini or OpenAI API key.
 
 ## Features
 
@@ -38,20 +39,14 @@ CI builds Windows and Mac installers; matching version tags create draft release
 ## Usage
 
 ### Settings Window
-<img width="886" height="585" alt="image" src="https://github.com/user-attachments/assets/eb20ebfb-771c-40bd-abe3-f1e87eb88ab4" />
+Choose a **Transcription provider** in Settings, enter its API key, and click **Save key**. gpix remembers the selected provider and stores each key separately in the system keychain. **Test key** checks whether the key can access the model. Generating LaTeX also requires available API quota.
 
+| Provider | Model | Development environment variable |
+|----------|-------|----------------------------------|
+| Gemini (default) | `gemini-2.5-flash-lite` | `GEMINI_API_KEY` |
+| OpenAI | `gpt-5.4-mini` | `OPENAI_API_KEY` |
 
-On launch, gpix opens a settings window with four buttons:
-
-| Button | Description |
-|--------|-------------|
-| **Save key** | Saves your Gemini API key securely to the system keychain |
-| **Test key** | Validates your API key by testing connectivity to Gemini |
-| **Quit app** | Closes gpix completely |
-| **Delete key** | Removes the stored API key from your keychain |
-
-Just enter & save your API key, and you're good to go!
-(note it should be setup for `gemini-2.5-flash-lite`, test it with the `test` button!) 
+gpix sends the selected image region to the provider chosen in Settings. Development builds can use the corresponding environment variable when the keychain has no key for that provider.
 
 ### Capturing Equations
 

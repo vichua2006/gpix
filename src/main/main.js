@@ -10,9 +10,10 @@ const { captureScreen } = require('./capture');
 const { createOverlay, destroyOverlay } = require('./overlay-manager');
 const { extractRegion } = require('./region-extractor');
 const { convertBufferToPNGBase64 } = require('./image-converter');
-const { sendImageToGemini, extractLaTeXFromResponse } = require('./gemini-client');
+const { transcribeImage, testKey } = require('./ocr');
+const { getProvider, setProvider } = require('./provider-settings');
 const { copyToClipboard } = require('./clipboard-handler');
-const { getApiKey, setApiKey, deleteApiKey } = require('./secure-store');
+const { getCredential, setApiKey, deleteApiKey } = require('./secure-store');
 const { showToast } = require('./toast-manager');
 
 // Application state
@@ -27,7 +28,7 @@ let isQuitting = false;
 function createMainWindow() {
   mainWindow = new BrowserWindow({
     width: 520,
-    height: 380,
+    height: 444,
     resizable: false,
     show: false,
     title: '',
@@ -159,6 +160,7 @@ ipcMain.on('selection-complete', async (event, rect) => {
   // Destroy overlay immediately after selection (before API call)
   destroyOverlay();
   appState = 'processing';
+  const provider = getProvider();
   
   try {
     // Extract region from original buffer
@@ -180,17 +182,8 @@ ipcMain.on('selection-complete', async (event, rect) => {
       rect.height
     );
     
-    console.log('Image converted to base64, sending to Gemini API...');
-    
-    // Send to Gemini API
-    const apiResponse = await sendImageToGemini(base64Image);
-    
-    // Extract LaTeX from response
-    console.log('Parsing API response...');
-    const latex = extractLaTeXFromResponse(apiResponse);
-    
-    console.log('LaTeX extracted:', latex);
-    
+    const latex = await transcribeImage(provider, base64Image);
+
     // Copy to clipboard
     const clipboardSuccess = copyToClipboard(latex);
     if (clipboardSuccess) {
@@ -226,19 +219,29 @@ ipcMain.handle('get-scale-factor', () => {
   return screen.getPrimaryDisplay().scaleFactor;
 });
 
-ipcMain.handle('settings-get-key', async () => {
-  return await getApiKey();
+ipcMain.handle('settings-get-provider', async () => {
+  const provider = getProvider();
+  const { source } = await getCredential(provider);
+  return { provider, source };
 });
 
-ipcMain.handle('settings-save-key', async (event, apiKey) => {
-  await setApiKey(apiKey);
-  return true;
+ipcMain.handle('settings-set-provider', async (event, provider) => {
+  const { source } = await getCredential(provider);
+  setProvider(provider);
+  return { provider, source };
 });
 
-ipcMain.handle('settings-clear-key', async () => {
-  await deleteApiKey();
-  return true;
+ipcMain.handle('settings-save-key', async (event, provider, apiKey) => {
+  await setApiKey(provider, apiKey);
+  return 'keychain';
 });
+
+ipcMain.handle('settings-clear-key', async (event, provider) => {
+  await deleteApiKey(provider);
+  return (await getCredential(provider)).source;
+});
+
+ipcMain.handle('settings-test-key', (event, provider, apiKey) => testKey(provider, apiKey));
 
 ipcMain.on('settings-quit-app', () => {
   isQuitting = true;
@@ -247,55 +250,6 @@ ipcMain.on('settings-quit-app', () => {
     tray = null;
   }
   app.quit();
-});
-
-// Test API key validity by checking if we can access the model
-ipcMain.handle('settings-test-key', async (event, apiKey) => {
-  if (!apiKey || typeof apiKey !== 'string' || !apiKey.trim()) {
-    return { success: false, error: 'No API key provided' };
-  }
-
-  const MODEL = 'gemini-2.5-flash-lite';
-  const url = `https://generativelanguage.googleapis.com/v1/models/${MODEL}?key=${apiKey.trim()}`;
-
-  try {
-    const response = await fetch(url, {
-      method: 'GET',
-      headers: { 'Content-Type': 'application/json' }
-    });
-
-    if (response.ok) {
-      return { success: true };
-    }
-
-    // Parse error response
-    const errorText = await response.text();
-    let errorMessage = `API error (${response.status})`;
-
-    try {
-      const errorJson = JSON.parse(errorText);
-      if (errorJson.error && errorJson.error.message) {
-        errorMessage = errorJson.error.message;
-      }
-    } catch (e) {
-      // Use raw text if JSON parsing fails
-    }
-
-    if (response.status === 400) {
-      return { success: false, error: 'Invalid API key format' };
-    } else if (response.status === 401 || response.status === 403) {
-      return { success: false, error: 'Invalid or unauthorized API key' };
-    } else if (response.status === 404) {
-      return { success: false, error: 'Model not available for this API key' };
-    } else {
-      return { success: false, error: errorMessage };
-    }
-  } catch (error) {
-    if (error instanceof TypeError && error.message.includes('fetch')) {
-      return { success: false, error: 'Network error - check your connection' };
-    }
-    return { success: false, error: error.message || 'Connection test failed' };
-  }
 });
 
 app.whenReady().then(async () => {

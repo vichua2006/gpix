@@ -2,98 +2,33 @@
  * Gemini API client for equation-to-LaTeX conversion
  */
 
-const { getApiKey } = require('./secure-store');
-
-const PROMPT = `
-Gemini Prompt — Math OCR → Minimal LaTeX Formatting
-
-System / Instruction Prompt:
-
-You are an OCR and LaTeX transcription engine.
-
-Your task is to transcribe the provided image into text and LaTeX with minimal formatting.
-
-Follow these rules exactly:
-
-1. Content classification
-
-If the image contains only a single mathematical expression or equation (no surrounding prose):
-
-Output only the LaTeX for the equation
-
-Wrap the entire expression in double dollar signs:
-
-$$ ... $$
-
-If the image contains text mixed with mathematics:
-
-Transcribe all readable text verbatim as plain text
-
-Insert math expressions inline using single dollar signs:
-
-$ ... $
-
-Do not use double dollar signs inside paragraphs
-
-2. Aligned and multi-line equations (STRICT)
-
-If the image contains two or more equations that:
-- appear on separate lines, AND
-- are visually aligned at an equals sign, inequality sign, or another common operator,
-
-then you MUST:
-
-- Use a LaTeX alignment environment (wrapping the block in $$ ... $$ as well):
-  $$
-  \\begin{align}
-  ...
-  \\end{align}
-  $$
-
-- Place an alignment marker & immediately before the alignment symbol on every aligned line.
-
-- Place each equation on its own line, separated by \\.
-
-- Preserve the relative left-right structure exactly as seen in the image.
-
-You MUST NOT:
-- Merge aligned equations into a single line.
-- Output them as separate unaligned display equations.
-- Use $$ ... $$ instead of an alignment environment when visible alignment is present.
-- Introduce alignment environments if alignment is not visually obvious in the image.
-`;
+const { providers } = require('../providers');
+const { PROMPT, formatLaTeX } = require('./transcription');
 
 const API_BASE_URL = 'https://generativelanguage.googleapis.com/v1';
-// Recommended models for image-to-LaTeX conversion (in order of preference):
-// 1. gemini-2.5-flash-lite - FASTEST, optimized for speed and cost (DEFAULT)
-// 2. gemini-2.5-flash - Balanced performance and efficiency
-// 3. gemini-2.5-pro - Best for complex tasks, coding, and STEM applications (slower)
-// If the default doesn't work, try changing MODEL to one of the alternatives above
-const MODEL = 'gemini-2.5-flash-lite';
+const { model } = providers.gemini;
 
-/**
- * Sends an image to Gemini API and returns the response
- * @param {string} base64Image - Base64-encoded PNG image (without data URI prefix)
- * @param {string} prompt - Prompt text (defaults to PROMPT constant)
- * @returns {Promise<Object>} API response object
- */
-async function sendImageToGemini(base64Image, prompt = PROMPT) {
-  const apiKey = await getApiKey();
-  
-  if (!apiKey) {
-    throw new Error('GEMINI_API_KEY environment variable is not set');
+function modelURL(apiKey, suffix = '') {
+  const url = new URL(`${API_BASE_URL}/models/${model}${suffix}`);
+  url.searchParams.set('key', apiKey);
+  return url;
+}
+
+async function testGeminiKey(apiKey) {
+  const response = await fetch(modelURL(apiKey), { signal: AbortSignal.timeout(15000) });
+  if (response.ok) return;
+  if (response.status === 400 || response.status === 401 || response.status === 403) {
+    throw new Error('Invalid or unauthorized Gemini API key');
   }
-  
-  if (!base64Image || typeof base64Image !== 'string') {
-    throw new Error('Invalid base64 image data provided');
-  }
-  
-  const url = `${API_BASE_URL}/models/${MODEL}:generateContent?key=${apiKey}`;
-  
+  if (response.status === 404) throw new Error(`${model} is unavailable for this key`);
+  throw new Error(`Gemini connection test failed (HTTP ${response.status})`);
+}
+
+async function sendImageToGemini(base64Image, apiKey) {
   const requestBody = {
     contents: [{
       parts: [
-        { text: prompt },
+        { text: PROMPT },
         {
           inline_data: {
             mime_type: 'image/png',
@@ -109,12 +44,13 @@ async function sendImageToGemini(base64Image, prompt = PROMPT) {
   };
   
   try {
-    const response = await fetch(url, {
+    const response = await fetch(modelURL(apiKey, ':generateContent'), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json'
       },
-      body: JSON.stringify(requestBody)
+      body: JSON.stringify(requestBody),
+      signal: AbortSignal.timeout(60000)
     });
     
     if (!response.ok) {
@@ -179,23 +115,15 @@ function extractLaTeXFromResponse(apiResponse) {
       throw new Error('API response does not contain text content');
     }
     
-    // Extract and trim the LaTeX code
-    let latex = textPart.text.trim();
-    
-    // Remove markdown code blocks if present (```latex ... ``` or ``` ... ```)
-    latex = latex.replace(/^```(?:latex)?\s*\n?/i, '');
-    latex = latex.replace(/\n?```\s*$/i, '');
-    latex = latex.trim();
-    
-    if (!latex) {
-      throw new Error('Extracted LaTeX code is empty');
-    }
-    
-    return latex;
+    return formatLaTeX(textPart.text);
   } catch (error) {
     throw new Error(`Failed to extract LaTeX from response: ${error.message}`);
   }
 }
 
-module.exports = { sendImageToGemini, extractLaTeXFromResponse, PROMPT };
+async function transcribeWithGemini(base64Image, apiKey) {
+  return extractLaTeXFromResponse(await sendImageToGemini(base64Image, apiKey));
+}
+
+module.exports = { transcribeWithGemini, testGeminiKey };
 
